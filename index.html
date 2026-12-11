@@ -369,6 +369,7 @@ const H=t=>`<h2 style="margin-top:0;font-size:1.5rem">${t}</h2>`;
 const typeOpts=ex=>Object.entries(TYPES).filter(([k])=>k!=ex).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
 let jump=null;const doJump=()=>{if(!jump)return;const el=document.getElementById(jump);jump=null;if(el){const hb=el.closest('.hb');if(hb){hb.hidden=false;if(hb.previousElementSibling)hb.previousElementSibling.classList.add('open')}el.scrollIntoView({block:'center'});el.classList.add('hl')}};
 let me=null,view='home',picked=null,adding=false,flash='',pbFlash='';
+let WP={w:null,tab:'no',c:null},prefD=null,prefV=null;
 
 function msg(e){const m=(e&&e.message)||'';
  if(/Invalid login/i.test(m))return 'Wrong username or password.';
@@ -695,7 +696,34 @@ async function coachView(){
  const fl=flash;flash='';
  await ({home:cHome,coaches:cCoaches,athletes:cAthletes,events:cEvents,notes:cNotes,races:cRaces,themes:me.role=='admin'?cThemes:cHome,about:pgAbout}[view])($('#mn'),fl)}
 
+async function wpDraw(live){
+ const box=$('#wpc');if(!box)return;
+ if(!WP.w)WP.w=weekStart();
+ const w=WP.w,cur=weekStart(),e=addDays(w,6);
+ if(!WP.c||WP.c.w!==w){
+  box.innerHTML='<h2>Weekly Plans</h2><div class="card"><p class="m" style="margin:0">Loading…</p></div>';
+  const {data,error}=await sb.from('plans').select('athlete_id').gte('plan_date',w).lte('plan_date',e).limit(5000);
+  if(WP.w!==w||!$('#wpc'))return;
+  if(error){box.innerHTML='<h2>Weekly Plans</h2><div class="card"><p class="err" role="alert" style="margin:0">'+esc(msg(error))+'</p></div>';return}
+  WP.c={w,data:data||[]}}
+ const cnt={};WP.c.data.forEach(p=>cnt[p.athlete_id]=(cnt[p.athlete_id]||0)+1);
+ const byN=(x,y)=>nm(x).localeCompare(nm(y)),has=live.filter(a=>cnt[a.id]).sort(byN),no=live.filter(a=>!cnt[a.id]).sort(byN),
+  L=WP.tab=='has'?has:no,pct=live.length?Math.round(has.length/live.length*100):0,f=x=>fd(x);
+ const rows=L.length?L.map(a=>WP.tab=='has'
+  ?`<div class="arow" data-wp="${esc(a.id)}" role="button" tabindex="0" style="cursor:pointer"><span><b>${esc(nm(a))}</b></span><span class="m">${cnt[a.id]} session${cnt[a.id]==1?'':'s'} ›</span></div>`
+  :`<div class="arow" data-wp="${esc(a.id)}" role="button" tabindex="0" style="cursor:pointer"><span><b>${esc(nm(a))}</b> <span class="m">0 sessions</span></span><button class="sm" style="margin:0">Add Plan</button></div>`).join('')
+  :`<div class="empty">${WP.tab=='has'?'No plans for this week yet.':'Everyone has a plan for this week.'}</div>`;
+ box.innerHTML=`<h2>Weekly Plans</h2><div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><button class="chip sm" id="wpp" aria-label="Previous week" style="margin:0">‹</button><div style="text-align:center"><b>${esc(f(w))} – ${esc(f(e))}</b>${w==cur?'<div class="m">This week</div>':''}</div><button class="chip sm" id="wpn" aria-label="Next week" style="margin:0">›</button></div>
+ <div class="m" style="margin:14px 0 6px">${has.length} of ${live.length} athletes have a plan</div>
+ <div style="height:10px;border-radius:99px;background:var(--bg);overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--blue);border-radius:99px"></div></div>
+ <div style="display:flex;gap:8px;margin:14px 0"><button class="chip${WP.tab=='has'?' on':''}" data-wt="has" style="flex:1">Has Plan ${has.length}</button><button class="chip${WP.tab=='no'?' on':''}" data-wt="no" style="flex:1">No Plan Yet ${no.length}</button></div>${rows}</div>`;
+ $('#wpp').onclick=()=>{WP.w=addDays(w,-7);wpDraw(live)};
+ $('#wpn').onclick=()=>{WP.w=addDays(w,7);wpDraw(live)};
+ box.querySelectorAll('[data-wt]').forEach(b=>b.onclick=()=>{WP.tab=b.dataset.wt;wpDraw(live)});
+ box.querySelectorAll('[data-wp]').forEach(r=>{const go=()=>{picked=r.dataset.wp;view='athletes';jump=null;if(WP.tab=='no')prefD=w==cur?iso(new Date()):w;else prefV=w;coachView()};r.onclick=go;r.onkeydown=ev=>{if((ev.key=='Enter'||ev.key==' ')&&ev.target==r){ev.preventDefault();go()}}})}
+
 async function cHome(mn){
+ WP={w:null,tab:'no',c:null};
  const as=await myAthletes(),t=iso(new Date()),d=new Date();d.setDate(d.getDate()-14);const i7=iso(new Date(Date.now()-7*864e5));
  const [pr0,wr0]=await Promise.all([sb.from('plans').select('athlete_id,plan_date,status,title,target_km,athlete_notes,feel').gte('plan_date',iso(d)).lte('plan_date',t),sb.from('workouts').select('athlete_id,workout_date').gte('workout_date',iso(d)).order('workout_date',{ascending:false})]);
  const pr=pr0.error?await sb.from('plans').select('athlete_id,plan_date,status,title,target_km,athlete_notes').gte('plan_date',iso(d)).lte('plan_date',t):pr0;
@@ -711,9 +739,10 @@ async function cHome(mn){
  mn.innerHTML=H('Home')+`<div class="tiles t4"><div class="tile"><div class="mid">${live.length}</div><div class="lbl">Total Athletes</div></div>
  <div class="tile tap" data-lst="a" role="button" tabindex="0"><div class="mid">${actL.length}</div><div class="lbl">Active (last 7 days)</div></div>
  <div class="tile tap" data-lst="n" role="button" tabindex="0"><div class="mid">${notL.length}</div><div class="lbl">Not Active (last 7 days)</div></div>
- <div class="tile"><div class="mid">${done} / ${today.length}</div><div class="lbl">Sessions Completed Today</div></div></div>${kmC}${attn}
+ <div class="tile"><div class="mid">${done} / ${today.length}</div><div class="lbl">Sessions Completed Today</div></div></div>${me.role=='admin'?'':'<div id="wpc"></div>'}${kmC}${attn}
  ${me.role=='admin'?'':'<h2>Today’s Sessions</h2>'}${me.role=='admin'?'':today.length?`<div class="card">${today.map(p=>`<div class="rl" data-go="${esc(p.athlete_id)}" style="cursor:pointer"><div>${p.athlete_notes?'📝 ':''}<b>${esc(nmap[p.athlete_id]||'')}</b> <span class="m">${esc(p.title)}${p.target_km!=null?' • '+fmt(+p.target_km)+' km':''}</span></div>${badge(p.status)}</div>`).join('')}</div>`:'<div class="card empty">No sessions planned for today.</div>'}${await leaderboard()}`;
  if($('#t3card'))$('#t3card').onclick=openTop3Card;
+ if(me.role!='admin')wpDraw(live);
  document.querySelectorAll('[data-lst]').forEach(e=>{const open=()=>{const isA=e.dataset.lst=='a',L=isA?actL:notL,o=dlg(`<h2 style="margin-top:0">${isA?'Active':'Not Active'} (${L.length})</h2>${L.length?L.map(a=>`<div class="rl" data-gp="${esc(a.id)}" style="cursor:pointer"><b>${esc(nm(a))}</b><span class="m">@${esc(a.username)}</span></div>`).join(''):'<div class="empty">Nobody here.</div>'}<button class="back" id="lx" style="margin-top:12px">Close</button>`);o.querySelector('#lx').onclick=()=>o.remove();o.querySelectorAll('[data-gp]').forEach(r=>r.onclick=()=>{o.remove();picked=r.dataset.gp;jump=null;view='athletes';coachView()})};e.onclick=open;e.onkeydown=ev=>{if(ev.key=='Enter'||ev.key==' '){ev.preventDefault();open()}}});
  document.querySelectorAll('[data-go]').forEach(e=>e.onclick=()=>{picked=e.dataset.go;jump=e.dataset.t||null;view='athletes';coachView()})}
 
@@ -860,6 +889,8 @@ async function cAthlete(mn,fl){
  document.querySelectorAll('[data-wedit]').forEach(b=>b.onclick=async()=>{const w=ws.find(x=>x.id==b.dataset.wedit),d=w.distance_km!=null?prompt('Distance ('+(w.distance_unit=='m'?'m':'km')+')',w.distance_unit=='m'?Math.round(w.distance_km*1000):w.distance_km):null;if(w.distance_km!=null&&d===null)return;const t=prompt('Duration (H:M:S)',hms(w.duration_min));if(t===null)return;const n=prompt('Notes (max 50 characters)',w.notes||'');if(n===null)return;if(n.length>50)return alert('Notes can be 50 characters at most.');const m=parseHMS(t);if(!(m>0))return alert('Duration must look like 1:05:30 (minutes and seconds up to 59).');const {error}=await sb.from('workouts').update({distance_km:w.distance_km!=null?(num(d)==null?null:toKm(num(d),w.distance_unit)):null,duration_min:m,notes:n.trim()||null,edited_at:new Date().toISOString()}).eq('id',w.id);if(error)return alert(msg(error));coachView()});
  if($('#rpw'))$('#rpw').onclick=()=>askPw(a.id);
  if($('#tgl'))$('#tgl').onclick=async()=>{const on=a.active===false;if(!confirm(on?'Reactivate this account?':'Deactivate this account? They cannot sign in, but all data is kept.'))return;const {data,error}=await sb.functions.invoke('add-athlete',{body:{action:'status',athlete_id:a.id,active:on}});if(error||(data&&data.error))return alert(await fnErr(error,data));coachView()};
+ if(prefD&&$('#pd')){$('#pd').value=prefD;prefD=null;$('#pd').scrollIntoView({block:'center'})}
+ if(prefV&&$('#pdfd')&&$('#pdfview')){const w=prefV;prefV=null;$('#pdfd').value=w;$('#pdfview').click()}
  $('#rm').onclick=async()=>{
   if(!confirm('Remove '+nm(a)+' and all their data? This can’t be undone.'))return;
   const {data,error}=await sb.functions.invoke('add-athlete',{body:{action:'delete',athlete_id:a.id}});
